@@ -1,22 +1,33 @@
 <template>
-	<main class="max-w-sm w-full">
+	<main class="w-96 p-4 dark:text-gray-200">
 		<div v-if="loading"><i class="fa-solid fa-circle-notch fa-spin fa-2x"></i></div>
 		<div v-else>
-			<div class="flex flex-col dark:text-gray-200">
-				<div class="flex flex-row border-b-2 dark:border-gray-700 p-1">
+			<div class="flex flex-row items-center justify-between mb-2">
+				<h1 class="font-semibold">Page Block</h1>
+				<button
+					class="p-1 cursor-pointer"
+					type="button"
+					title="Settings"
+					@click="openSettings"
+				>
+					<i class="fa-solid fa-gear"></i>
+				</button>
+			</div>
+			<div class="flex flex-col">
+				<div class="flex flex-row border-b-2 border-gray-300 dark:border-gray-700 p-1">
 					<div class="grow">Site</div>
-					<div class="basis-1/6 ml-2">Interval</div>
-					<div class="basis-1/12 ml-2">Limit</div>
+					<div class="basis-1/6 ml-2 text-center">Interval</div>
+					<div class="basis-1/6 ml-2 text-center">{{ showUsage ? "Visits" : "Limit" }}</div>
 					<div class="basis-1/12 ml-2"></div>
 				</div>
 				<div
-					v-for="url of blockedSites"
+					v-for="[url, entry] of Object.entries(storedData)"
 					:key="url"
 					class="flex flex-row p-1"
 				>
-					<div class="grow">{{ url }}</div>
-					<div class="basis-1/6 ml-2 text-center">{{ intervalListText(url) }}</div>
-					<div class="basis-1/12 ml-2 text-center">{{ storedData[url]?.limit }}</div>
+					<div class="grow min-w-0 truncate">{{ url }}</div>
+					<div class="basis-1/6 ml-2 text-center">{{ intervalListText(entry) }}</div>
+					<div class="basis-1/6 ml-2 text-center">{{ showUsage ? `${visitsUsed(entry)}/${entry.limit}` : entry.limit }}</div>
 					<div
 						class="basis-1/12 ml-2 text-[0.6rem] flex items-center justify-center justify-items-center cursor-pointer"
 						@click="deleteFromStorage(url)"
@@ -24,12 +35,18 @@
 						<i class="fa-solid fa-x"></i>
 					</div>
 				</div>
+				<div
+					v-if="!Object.keys(storedData).length"
+					class="p-1 text-gray-500 dark:text-gray-400"
+				>
+					No monitored sites
+				</div>
 			</div>
-			<div class="border-2 rounded-lg border-gray-600 dark:border-gray-700 mt-4 p-2 dark:text-gray-200">
+			<div class="border-2 rounded-lg border-gray-600 dark:border-gray-700 mt-4 p-2">
 				<label class="block">
 					<span class="">Site</span>
 					<input
-						v-model="model"
+						:value="model"
 						:disabled="true"
 						type="text"
 						class="dark:bg-gray-700 text-gray-700 dark:text-gray-400 mt-1 block w-full rounded-md dark:border-gray-700 border-gray-300 shadow-sm"
@@ -67,7 +84,6 @@
 						placeholder=""
 						step="1"
 					/>
-					<p class="text-red-600 text-sm">{{ limitValidationError }}</p>
 				</label>
 
 				<div class="text-center pt-2">{{ outputText }}</div>
@@ -81,30 +97,6 @@
 					Set monitored site
 				</button>
 			</div>
-
-			<div class="border-2 rounded-lg border-red-600 dark:border-red-500 mt-4 p-2">
-				<button
-					class="w-full transition-all rounded-lg shadow-lg p-2"
-					:class="{
-						'bg-red-600 dark:bg-red-500 hover:bg-red-700 dark:hover:bg-red-600': allowClear,
-						'bg-gray-800 dark:bg-gray-900 text-gray-400  cursor-not-allowed': !allowClear,
-					}"
-					type="button"
-					:disabled="!allowClear"
-					@click="clear"
-				>
-					<i class="fa-solid fa-triangle-exclamation"></i>
-					Remove all sites
-				</button>
-				<div class="p-2 text-yellow-600 flex flex-row items-center justify-center justify-items-center">
-					<input
-						v-model="allowClear"
-						class="rounded"
-						type="checkbox"
-					/>
-					<div class="ml-2">I am aware this action cannot be reversed</div>
-				</div>
-			</div>
 		</div>
 	</main>
 </template>
@@ -113,32 +105,19 @@
 import { computed, onMounted, ref, watch, type Ref } from "vue";
 import { z } from "zod";
 import xss from "xss";
+import { getSettings } from "./settings";
+import { describeInterval, describeVisits, getSites, visitsUsed, type Interval, type Site } from "./sites";
 
 const model = defineModel<string>();
-const storedData: Ref<Record<string, BlockEntry>> = ref({});
+const storedData: Ref<Record<string, Site>> = ref({});
 const loading = ref(true);
-const allowClear = ref(false);
+const showUsage = ref(false);
 
-const interval = ref<"h" | "d" | "w">("h");
+const interval = ref<Interval>("h");
 const limit = ref(1);
 const multiplier = ref(1);
 
-const limitValidationError = ref("");
 const multiplierValidationError = ref("");
-
-const blockedSites = computed(() => {
-	return Object.keys(storedData.value);
-});
-
-type BlockEntry = {
-	opened: number;
-	limit: number;
-	multiplier?: number;
-	interval: "h" | "d" | "w";
-	lastOpenedOnAt: number | null;
-};
-
-listStorage();
 
 onMounted(() => {
 	browser.tabs
@@ -149,8 +128,9 @@ onMounted(() => {
 				model.value = new URL(currentTab.url).hostname;
 			}
 		})
-
-		.catch((err) => console.error(err));
+		.catch((err) => console.error(err))
+		// Loads the current site's rule, so it has to wait for the hostname
+		.finally(listStorage);
 });
 
 watch(limit, () => {
@@ -159,45 +139,28 @@ watch(limit, () => {
 
 const outputText = computed(() => {
 	if (model.value && limit.value && multiplier.value && interval.value && validate()) {
-		const timesText = limit.value > 1 ? "times" : "time";
-		const intervalTextSingular = interval.value === "h" ? "hour" : interval.value === "d" ? "day" : "week";
-		const intervalTextPlural = interval.value === "h" ? "hours" : interval.value === "d" ? "days" : "weeks";
-		const intervalText = multiplier.value > 1 ? intervalTextPlural : intervalTextSingular;
-		return `Allow ${model.value} ${limit.value} ${timesText} in ${multiplier.value} ${intervalText}`;
+		return `Allow ${model.value} ${describeVisits(limit.value)} in ${describeInterval({ interval: interval.value, multiplier: multiplier.value })}`;
 	}
 	return "-";
 });
 
 function validate() {
-	const limitValue = Number(xss(limit.value.toString()));
-	limit.value = limitValue;
-	const limitResult = z.number({ message: "Please enter a valid number" }).safeParse(limitValue);
+	limit.value = Number(xss(limit.value.toString()));
 
 	const multiplierValue = Number(xss(multiplier.value.toString()));
 	multiplier.value = multiplierValue;
 	const multiplierResult = z
-		.number({ message: "Please enter a valid number" })
+		.number()
 		.min(1, {
 			error: "Multiplier must be at least 1",
 		})
 		.safeParse(multiplierValue);
 
-	let error = false;
-
-	if (!limitResult.success) {
-		limitValidationError.value = limitResult.error.format()._errors[0] ?? "";
-		error = true;
-	}
-
 	if (!multiplierResult.success) {
-		multiplierValidationError.value = multiplierResult.error.format()._errors[0] ?? "";
-		error = true;
-	}
-	if (error) {
+		multiplierValidationError.value = multiplierResult.error.issues.map((issue) => issue.message).join(", ");
 		return false;
 	}
 
-	limitValidationError.value = "";
 	multiplierValidationError.value = "";
 	return true;
 }
@@ -210,7 +173,9 @@ async function addBlocked() {
 }
 
 async function listStorage() {
-	storedData.value = await browser.storage.local.get();
+	const [sites, settings] = await Promise.all([getSites(), getSettings()]);
+	storedData.value = sites;
+	showUsage.value = settings.showUsage;
 
 	if (!model.value) {
 		loading.value = false;
@@ -228,14 +193,14 @@ async function listStorage() {
 	loading.value = false;
 }
 
-async function setInStorage(key: string, opened: number, limit: number, interval: "h" | "d" | "w", multiplier: number) {
-	const data: Record<string, BlockEntry> = {};
+async function setInStorage(key: string, opened: number, limit: number, interval: Interval, multiplier: number) {
+	const data: Record<string, Site> = {};
 	data[key] = {
 		opened,
 		limit,
 		interval,
 		multiplier,
-		lastOpenedOnAt: Date.now(),
+		intervalStart: Date.now(),
 	};
 	await browser.storage.local.set(data);
 }
@@ -245,19 +210,12 @@ async function deleteFromStorage(key: string) {
 	await listStorage();
 }
 
-async function clear() {
-	if (!allowClear.value) {
-		return;
-	}
-	await browser.storage.local.clear();
-	await listStorage();
+async function openSettings() {
+	await browser.runtime.openOptionsPage();
+	window.close();
 }
 
-function intervalListText(url: string) {
-	if (storedData.value[url]) {
-		const entry = storedData.value[url];
-		return `${entry.multiplier || 1} ${entry.interval}`;
-	}
-	return "-";
+function intervalListText(entry: Site) {
+	return `${entry.multiplier || 1} ${entry.interval}`;
 }
 </script>

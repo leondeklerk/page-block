@@ -4,10 +4,10 @@
 	"default_locale": "en-US",
 	"requires_payment": false,
 	"description": {
-		"en-US": "A simple extension that allows you to set a list of websites which you can only visit x times in an interval. You can chose a hourly or daily interval, when the limit is reached within that interval the tab will automatically close."
+		"en-US": "Limit how often you can visit websites. For each site, set how many visits are allowed within a number of hours, days or weeks. Once the limit is reached, further visits close the tab or show when the site is available again. Optional settings count refreshes as visits, ignore tabs opened from the same site and show your usage."
 	},
 	"summary": {
-		"en-US": "A simple extension that allows you to set a list of websites which you can only visit x times in an interval. You can chose a hourly or daily interval, when the limit is reached within that interval the tab will automatically close."
+		"en-US": "Limit how often you can visit websites within a number of hours, days or weeks."
 	},
 	"homepage": {
 		"en-US": "https://github.com/leondeklerk/page-block"
