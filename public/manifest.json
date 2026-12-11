@@ -4,7 +4,7 @@
 	"version": "1.4.0",
 	"author": "Leon de Klerk",
 
-	"description": "Limit how often you can visit websites. For each site, set how many visits are allowed within a number of hours, days or weeks. Once the limit is reached, further visits close the tab or show when the site is available again. Optional settings count refreshes as visits, ignore tabs opened from the same site and show your usage.",
+	"description": "Limit how often you can visit websites: allow each site a number of visits per hours, days or weeks. Over the limit, the tab closes or shows when the site is available again. Optional: count refreshes, ignore same-site tabs and show usage.",
 	"homepage_url": "https://github.com/leondeklerk/page-block",
 	"icons": {
 		"48": "/logo-48.png",
@@ -30,7 +30,10 @@
 		"type": "module"
 	},
 	"browser_specific_settings": {
-		"gecko": { "id": "{4fab38e9-c167-4dee-b27b-81ffeee5e7d6}" },
+		"gecko": {
+			"id": "{4fab38e9-c167-4dee-b27b-81ffeee5e7d6}",
+			"data_collection_permissions": { "required": ["none"] }
+		},
 		"gecko-android": {
 			"strict_min_version": "120"
 		}
