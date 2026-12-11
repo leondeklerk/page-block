@@ -11,7 +11,7 @@
 		"96": "/logo-96.png"
 	},
 
-	"permissions": ["activeTab", "storage", "tabs"],
+	"permissions": ["activeTab", "sessions", "storage", "tabs"],
 	"optional_permissions": ["webNavigation"],
 
 	"options_ui": {

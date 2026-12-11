@@ -118,6 +118,8 @@ describe("visits", () => {
 
 		await visit(mock, "https://example.com/");
 		await mock.browser.tabs.onRemoved.dispatch(1);
+		// A new tab with the same id has no session values
+		delete mock.values[1];
 		await visit(mock, "https://example.com/");
 
 		expect(opened(mock)).toBe(2);
@@ -177,13 +179,39 @@ describe("visits", () => {
 		expect(mock.data).toEqual(site({ opened: 1, intervalStart: NOW + HOUR + 1 }));
 	});
 
-	it("starts a new interval for entries saved before intervals were tracked", async () => {
-		const mock = await load({ storage: { "example.com": { opened: 5, limit: 2, interval: "h", multiplier: 1, lastOpenedOnAt: NOW } } });
+	describe("entries saved before intervals were tracked", () => {
+		function legacy(opened: number, lastOpenedOnAt: number) {
+			return { "example.com": { opened, limit: 3, interval: "h", multiplier: 1, lastOpenedOnAt } };
+		}
 
+		it("keep their count until an interval after the last visit", async () => {
+			const mock = await load({ storage: legacy(2, NOW - HOUR / 2) });
+
+			await visit(mock, "https://example.com/", 1);
+			await visit(mock, "https://example.com/", 2);
+
+			expect(opened(mock)).toBe(3);
+			expect(mock.browser.tabs.remove).toHaveBeenCalledWith(2);
+		});
+
+		it("start a new interval after that", async () => {
+			const mock = await load({ storage: legacy(5, NOW - HOUR - 1) });
+
+			await visit(mock, "https://example.com/");
+
+			expect(mock.browser.tabs.remove).not.toHaveBeenCalled();
+			expect(mock.data["example.com"]).toMatchObject({ opened: 1, intervalStart: NOW });
+		});
+	});
+
+	it("checks a tab again after its check failed", async () => {
+		const mock = await load({ storage: site({ opened: 2, intervalStart: NOW }) });
+		mock.browser.tabs.remove.mockRejectedValueOnce(new Error("No tab with id: 1"));
+
+		await expect(visit(mock, "https://example.com/")).rejects.toThrow("No tab with id: 1");
 		await visit(mock, "https://example.com/");
 
-		expect(mock.browser.tabs.remove).not.toHaveBeenCalled();
-		expect(mock.data["example.com"]).toMatchObject({ opened: 1, intervalStart: NOW });
+		expect(mock.browser.tabs.remove).toHaveBeenCalledTimes(2);
 	});
 
 	it("resets the count for an unknown interval", async () => {
@@ -255,6 +283,120 @@ describe("unloaded tabs", () => {
 		await visit(mock, "https://example.com/");
 
 		expect(opened(mock)).toBe(1);
+	});
+});
+
+describe("restored tabs", () => {
+	// Firefox creates the tab that was selected as an empty tab, then loads the site it was on
+	async function restore(mock: Mock, tabId = 1) {
+		await mock.browser.tabs.onCreated.dispatch({ id: tabId, url: "about:blank" });
+		await visit(mock, "https://example.com/", tabId);
+	}
+
+	function stored(mock: Mock, tabId = 1) {
+		return mock.values[tabId]?.visit as { hostname: string; id: string } | undefined;
+	}
+
+	const restoredVisit = { 1: { visit: { hostname: "example.com", id: "restored" } } };
+
+	it("aren't counted or closed when they load the site they were on", async () => {
+		const mock = await load({ storage: site({ opened: 2, intervalStart: NOW }), tabValues: restoredVisit });
+
+		await restore(mock);
+
+		expect(mock.browser.tabs.remove).not.toHaveBeenCalled();
+		expect(opened(mock)).toBe(2);
+		expect(stored(mock)).toEqual({ hostname: "example.com", id: "restored" });
+	});
+
+	it("aren't counted when another tab is on the site", async () => {
+		const mock = await load({ storage: site(), tabValues: restoredVisit });
+
+		await visit(mock, "https://example.com/", 2);
+		await restore(mock);
+
+		expect(opened(mock)).toBe(1);
+	});
+
+	it("count when they were on another site", async () => {
+		const mock = await load({ storage: site(), tabValues: { 1: { visit: { hostname: "other.com", id: "restored" } } } });
+
+		await restore(mock);
+
+		expect(opened(mock)).toBe(1);
+	});
+
+	it("count when they are a duplicate of an open tab", async () => {
+		const mock = await load({ storage: site() });
+
+		await visit(mock, "https://example.com/", 1);
+		// Firefox copies the session values to a duplicated tab
+		mock.values[2] = structuredClone(mock.values[1]);
+		await restore(mock, 2);
+
+		expect(opened(mock)).toBe(2);
+	});
+
+	it("count without the sessions API, as on Android", async () => {
+		const mock = await load({ storage: site(), sessions: false, tabs: [{ id: 2, url: "https://example.com/" }] });
+
+		await restore(mock);
+
+		expect(opened(mock)).toBe(1);
+	});
+
+	it.each([
+		["a counted visit", site()],
+		["a site without a limit", {}],
+	])("store the site of %s on the tab", async (_, storage) => {
+		const mock = await load({ storage });
+
+		await visit(mock, "https://example.com/");
+
+		expect(stored(mock)).toEqual({ hostname: "example.com", id: expect.any(String) });
+	});
+
+	it("store a new visit id for each visit", async () => {
+		const mock = await load({ storage: { "#settings": {} } });
+
+		await visit(mock, "https://example.com/");
+		const first = stored(mock)!.id;
+		await visit(mock, "https://other.com/");
+		await visit(mock, "https://example.com/");
+
+		expect(stored(mock)!.id).not.toBe(first);
+	});
+
+	it("store the site of tabs open at startup and unloaded tabs", async () => {
+		const mock = await load({
+			tabs: [
+				{ id: 1, url: "https://example.com/" },
+				{ id: 2, url: "about:home" },
+			],
+		});
+
+		await mock.browser.tabs.onCreated.dispatch({ id: 3, url: "https://other.com/", discarded: true });
+		await flushPromises();
+
+		expect(stored(mock, 1)?.hostname).toBe("example.com");
+		expect(stored(mock, 2)).toBeUndefined();
+		expect(stored(mock, 3)?.hostname).toBe("other.com");
+	});
+
+	it("log when the site of a tab open at startup can't be stored", async () => {
+		const mock = createBrowser({ storage: site(), tabs: [{ id: 2, url: "https://example.com/" }], tabValues: restoredVisit });
+		const error = vi.spyOn(console, "error").mockImplementation(() => {});
+		mock.browser.sessions!.setTabValue.mockRejectedValueOnce(new Error("Invalid tab ID: 2"));
+		vi.resetModules();
+		await import("../background");
+		await flushPromises();
+
+		await restore(mock);
+
+		expect(error).toHaveBeenCalledWith(new Error("Invalid tab ID: 2"));
+		// Tab 2 has no stored visit, so it isn't the original of the restored tab
+		expect(opened(mock)).toBe(0);
+		error.mockRestore();
 	});
 });
 

@@ -8,6 +8,8 @@ export type Site = {
 	multiplier?: number;
 	interval: Interval;
 	intervalStart: number | null;
+	// Saved by versions before 1.4.0 instead of intervalStart. Those versions reset the count one interval after the last visit, so taking it as the start keeps that count until then.
+	lastOpenedOnAt?: number | null;
 };
 
 const intervalNames = {
@@ -16,12 +18,13 @@ const intervalNames = {
 	w: ["week", "weeks"],
 } as const;
 
-export function intervalEnd({ intervalStart, interval, multiplier = 1 }: Site) {
-	if (!intervalStart) {
+export function intervalEnd({ intervalStart, lastOpenedOnAt, interval, multiplier = 1 }: Site) {
+	const start = intervalStart ?? lastOpenedOnAt;
+	if (!start) {
 		return null;
 	}
 
-	const end = new Date(intervalStart);
+	const end = new Date(start);
 	switch (interval) {
 		case "h":
 			return end.setHours(end.getHours() + multiplier);

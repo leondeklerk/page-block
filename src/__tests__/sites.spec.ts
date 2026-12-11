@@ -22,6 +22,17 @@ describe("intervalEnd", () => {
 		expect(intervalEnd(site({ intervalStart: null }))).toBeNull();
 	});
 
+	it("starts at the last visit for entries saved before intervals were tracked", () => {
+		const legacy = site({ lastOpenedOnAt: START });
+		delete (legacy as Partial<Site>).intervalStart;
+
+		expect(intervalEnd(legacy)).toBe(new Date(2026, 0, 15, 13).getTime());
+	});
+
+	it("prefers the interval start over the last visit", () => {
+		expect(intervalEnd(site({ lastOpenedOnAt: START - 1 }))).toBe(new Date(2026, 0, 15, 13).getTime());
+	});
+
 	it("is null for an unknown interval", () => {
 		expect(intervalEnd(site({ interval: "x" as Site["interval"] }))).toBeNull();
 	});

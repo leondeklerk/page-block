@@ -6,16 +6,26 @@ const pending: Record<number, boolean> = {};
 
 const reloadPermission: browser.permissions.Permissions = { permissions: ["webNavigation"] };
 
+// Firefox keeps session values with a tab when it restores it, after a restart or when reopening a closed tab or window.
+// Firefox for Android has no sessions API, there restored tabs that load count as visits.
+const sessions = browser.sessions as typeof browser.sessions | undefined;
+const VISIT_KEY = "visit";
+type Visit = { hostname: string; id: string };
+
 // Tabs that are already open when the extension starts, e.g. after a browser restart, aren't new visits
 const existingTabsRecorded = browser.tabs.query({}).then((tabs) => {
 	for (const tab of tabs) {
-		tabDomains[tab.id!] = hostnameOf(tab);
+		recordOpenTab(tab);
 	}
 });
 
 browser.tabs.onCreated.addListener((tab) => {
 	// Unloaded tabs, like the ones a restored session creates, are already on their site
-	tabDomains[tab.id!] = tab.discarded ? hostnameOf(tab) : "";
+	if (tab.discarded) {
+		recordOpenTab(tab);
+	} else {
+		tabDomains[tab.id!] = "";
+	}
 });
 
 browser.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
@@ -29,11 +39,17 @@ browser.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
 				return;
 			}
 			pending[tabId] = true;
-			const result = (await isOpenedFromSite(tabId, tab.openerTabId, currentHostname)) || (await checkIfTabAllowed(tab.url, tabId));
-			if (result) {
-				tabDomains[tabId] = currentHostname;
+			try {
+				if (await isRestored(tabId, currentHostname)) {
+					tabDomains[tabId] = currentHostname;
+				} else if ((await isOpenedFromSite(tabId, tab.openerTabId, currentHostname)) || (await checkIfTabAllowed(tab.url, tabId))) {
+					tabDomains[tabId] = currentHostname;
+					await rememberVisit(tabId, currentHostname);
+				}
+			} finally {
+				// A failed check must not stop the tab from being checked again
+				delete pending[tabId];
 			}
-			pending[tabId] = false;
 		}
 	}
 });
@@ -61,6 +77,36 @@ async function onReload(details: browser.webNavigation._OnCommittedDetails) {
 	if ((await getSettings()).countReloads) {
 		await checkIfTabAllowed(details.url, details.tabId);
 	}
+}
+
+function recordOpenTab(tab: browser.tabs.Tab) {
+	const hostname = hostnameOf(tab);
+	tabDomains[tab.id!] = hostname;
+	// Tabs opened before this version have no visit stored yet
+	if (hostname) {
+		rememberVisit(tab.id!, hostname).catch(console.error);
+	}
+}
+
+// Each visit gets its own id, so a duplicated tab, which gets the original's session values, can be told apart from a restored one
+async function rememberVisit(tabId: number, hostname: string) {
+	const visit: Visit = { hostname, id: crypto.randomUUID() };
+	await sessions?.setTabValue(tabId, VISIT_KEY, visit);
+}
+
+// A restored tab that loads the site it was on continues that visit. Firefox creates the tab that was selected as a new, empty tab and then loads its site, so without this it would look like a new visit.
+async function isRestored(tabId: number, hostname: string) {
+	const visit = (await sessions?.getTabValue(tabId, VISIT_KEY)) as Visit | undefined;
+	if (visit?.hostname !== hostname) {
+		return false;
+	}
+
+	const others = Object.keys(tabDomains)
+		.map(Number)
+		.filter((id) => id !== tabId && tabDomains[id] === hostname);
+	const otherVisits = await Promise.all(others.map((id) => sessions!.getTabValue(id, VISIT_KEY) as Promise<Visit | undefined>));
+	// The original tab is still open, so this one is a duplicate
+	return !otherVisits.some((other) => other?.id === visit.id);
 }
 
 // A new tab opened from a link on the site is part of that visit

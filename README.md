@@ -6,8 +6,8 @@ weeks, starting at the first visit. Once the limit is reached, further visits
 close the tab automatically until the interval has passed.
 
 A visit is counted when a site is opened in a new tab or reached from another
-site. Navigation within the site and tabs restored after a browser restart
-don't count.
+site. Navigation within the site and restored tabs, after a browser restart
+or when reopening a closed tab or window, don't count.
 
 The settings (gear icon in the popup) can also, all off by default:
 

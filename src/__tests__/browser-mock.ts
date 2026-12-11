@@ -19,8 +19,19 @@ export function createBrowser({
 	storage = {},
 	permissions = [],
 	tabs = [],
-}: { storage?: Record<string, unknown>; permissions?: string[]; tabs?: Tab[] } = {}) {
+	tabValues = {},
+	sessions = true,
+}: {
+	storage?: Record<string, unknown>;
+	permissions?: string[];
+	tabs?: Tab[];
+	// Session values per tab, as Firefox restores them with a tab
+	tabValues?: Record<number, Record<string, unknown>>;
+	// Firefox for Android has no sessions API
+	sessions?: boolean;
+} = {}) {
 	const data: Record<string, unknown> = structuredClone(storage);
+	const values: Record<number, Record<string, unknown>> = structuredClone(tabValues);
 	const granted = new Set(permissions);
 	const onAdded = createEvent<[Permissions]>();
 
@@ -63,6 +74,14 @@ export function createBrowser({
 			}),
 			onAdded,
 		},
+		sessions: sessions
+			? {
+					getTabValue: vi.fn(async (tabId: number, key: string) => structuredClone(values[tabId]?.[key])),
+					setTabValue: vi.fn(async (tabId: number, key: string, value: unknown) => {
+						values[tabId] = { ...values[tabId], [key]: structuredClone(value) };
+					}),
+				}
+			: undefined,
 		webNavigation: {
 			onCommitted: createEvent<[{ tabId: number; frameId: number; url: string; transitionType: string }]>(),
 		},
@@ -73,5 +92,5 @@ export function createBrowser({
 	};
 
 	vi.stubGlobal("browser", browser);
-	return { browser, data, granted };
+	return { browser, data, granted, values };
 }
